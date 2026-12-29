@@ -168,3 +168,20 @@ def test_rule_only_never_calls_model_and_bad_inputs_stop_before_execution(case):
     case.tools["focus"].observe.assert_not_called()
     assert compare(case, judge, "A")["arms"]["A"]["action"] == "ACCEPT"
     judge.assert_not_called()
+
+
+@pytest.mark.parametrize("bad", [None, Evidence({"view": "preview"}), "text"])
+def test_failed_checks_do_not_substitute_other_tools(case, bad):
+    case.tools["crop"].observe.return_value = bad
+    judge = Mock(return_value=_first())
+    trace = compare(case, judge, "D")
+    assert trace["arms"]["D"]["guard"] == "missing_evidence"
+    assert judge.call_count == 1
+    case.tools["focus"].observe.assert_not_called()
+
+
+def test_broken_rule_cannot_break_matched_arms(case):
+    case.rule.return_value = "DROP"
+    trace = compare(case, Mock(side_effect=[_first("focus"), _final()]))
+    assert trace["arms"]["A"]["guard"] == "rule_failure"
+    assert trace["arms"]["D"]["feature"] == "blur"

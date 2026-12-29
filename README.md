@@ -1,5 +1,7 @@
 # MosaicAgent-DD
 
+[Optional evidence review](docs/ADAPTIVE_REVIEW.md) compares deterministic, single-pass, fixed-check and adaptive review from local images. The separate command produces advisory traces only.
+
 A reproducible software workflow for large-area optical microscopy of CVD-grown MoS₂: acquisition records, image stitching, semantic layer-number mapping, spatial layer statistics and optical spectroscopy records. This repository accompanies the Digital Discovery study.
 
 **[English documentation](#documentation) · [中文说明](README_zh.md)**

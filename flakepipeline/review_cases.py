@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .active_review import Case, Evidence, Tool, compare
-from .focus_metrics import focus_metrics, is_defocused
+from .focus_metrics import downsample_gray, focus_metrics, is_defocused
 from .local_vision import LocalVision
 
 
@@ -66,7 +66,9 @@ def _detail(photo, central):
 
 
 def _grid(photo, reference):
-    gray = np.asarray(photo.convert("L"))
+    gray = downsample_gray(np.asarray(photo.convert("L")))
+    if min(gray.shape) < 3:
+        raise ValueError("field too narrow for local focus")
     ratios = []
     weak = textured = 0
     for band in np.array_split(gray, 3):
@@ -87,6 +89,14 @@ def build_case(row, root):
     if not isinstance(key, str) or not key.strip():
         raise ValueError("empty id")
     photo, source_hash = _open(root, row, "image")
+    if row["kind"] == "patch":
+        from .patch_review import patch_case
+        if photo.size != (384, 384):
+            raise ValueError("expected native 384x384 marked crop")
+        buffer = io.BytesIO()
+        photo.info.clear()
+        photo.save(buffer, "PNG", compress_level=2)
+        return patch_case(row, buffer.getvalue())
     initial = _preview(photo, 256)
     tools = {}
     if max(photo.size) > 256:
@@ -147,7 +157,7 @@ def build_case(row, root):
                     Evidence({}, initial), tools, "geometry", rule,
                     "high_impact" if impact >= 1.0 else "")
     else:
-        raise ValueError("kind must be field or region")
+        raise ValueError("kind must be field, region or patch")
     return case
 
 
@@ -159,14 +169,17 @@ def main():
     parser.add_argument("--port", type=int, default=19387)
     args = parser.parse_args()
     client = LocalVision(port=args.port) if args.arms != "A" else None
-    rows = [json.loads(s) for s in args.cases.read_text(encoding="utf-8").splitlines()]
+    raw = args.cases.read_bytes()
+    manifest = hashlib.sha256(raw).hexdigest()
+    rows = [json.loads(s) for s in raw.decode("utf-8").splitlines()]
     if not rows or len({r["id"] for r in rows}) != len(rows):
         parser.error("supply nonempty cases with unique ids")
     with args.output.open("x", encoding="utf-8") as out:
         for row in rows:
             case = build_case(row, args.cases.parent)
             result = compare(case, client, arms=args.arms)
-            result.update(kind=row["kind"], calls=client.calls[:] if client else [])
+            result.update(kind=row["kind"], manifest_sha256=manifest,
+                          calls=client.calls[:] if client else [])
             print(json.dumps(result, allow_nan=False), file=out, flush=True)
             if client:
                 client.calls.clear()

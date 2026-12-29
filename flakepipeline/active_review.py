@@ -87,22 +87,24 @@ def compare(case: Case, judge=None, arms="ABCD"):
     _dump(trace)
     results = trace["arms"]
     observations = {}
+    failures = (OSError, ValueError, TypeError, KeyError, RuntimeError, ArithmeticError)
 
     def fetch(name):
         if name not in observations:
             try:
                 obs = case.tools[name].observe()
+                if not isinstance(obs, Evidence) or not isinstance(obs.facts, dict):
+                    raise ValueError("invalid evidence")
                 if not obs.image and not obs.facts:
                     raise ValueError("empty evidence")
                 record = obs.record()
                 _dump(record)
-                if record == trace["initial"] or (
-                    obs.image == case.initial.image and not obs.facts
-                ):
+                same_image = not obs.image or obs.image == case.initial.image
+                if same_image and obs.facts.items() <= case.initial.facts.items():
                     raise ValueError("duplicate evidence")
                 trace["checks"][name] = record
                 observations[name] = obs
-            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            except failures as exc:
                 trace["checks"][name] = {"unavailable": type(exc).__name__}
                 observations[name] = None
         return observations[name]
@@ -115,11 +117,14 @@ def compare(case: Case, judge=None, arms="ABCD"):
         if obs is None:
             results["A"] = refer("missing_evidence", 0, case.fixed)
         else:
-            results["A"] = _verdict(case.rule(obs), case.guard, calls=0, tool=case.fixed)
+            try:
+                results["A"] = _verdict(case.rule(obs), case.guard, calls=0, tool=case.fixed)
+            except failures as exc:
+                results["A"] = refer("rule_failure", 0, case.fixed)
+                results["A"]["error"] = type(exc).__name__
     if not set(arms) - {"A"}:
         return trace
 
-    failures = (OSError, ValueError, TypeError, KeyError, RuntimeError)
     try:
         first = _ask(judge, case)
     except failures as exc:
