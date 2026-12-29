@@ -54,3 +54,45 @@ The controller dispatches a named, read-only tool. It never executes model-gener
 In matched mode each distinct observation and each identical model request within a case runs once. Logical call counts by arm therefore differ from the physical request count in `calls`. The output records the initial proposal, chosen check, input hashes, evidence, final action, guard, actual call times and token counts. Keep traces private. Equal observation caps do not guarantee equal compute time. The standalone command does not log active human time.
 
 Compare D with C for evidence selection and D with a calibrated A for practical utility. Evaluate the same cases against separately held references. Count misses, unnecessary referrals and corrections in both directions. Report a matched human budget, including the tie rule. The number of changed actions cannot establish improvement. A fixed check matching the most frequently chosen tool is a useful additional control.
+
+## Optional patch controller with evidence checks
+
+Use this Python API for development on pre-bound patches. The original CLI and its A–D policies are unchanged. Keep a fixed colour check and a deterministic score as controls. The new policy can miss more reviewable cases even when total referrals decrease. It is experimental and has no authority over the workbench.
+
+Install the analysis profile and scikit-learn in your research environment to fit the score. The supplied synthetic calibration test also needs scikit-learn. Segmentation still uses the original checkpoint at native resolution. No calibration set or fitted weights are distributed.
+
+```python
+from flakepipeline.local_vision import LocalVision
+from flakepipeline.patch_review import patch_case
+from flakepipeline.reliable_review import ORDER, probe, review
+from flakepipeline.review_calibration import fit
+
+# Build one numeric example for each annotated calibration patch.
+def example(field_id, rank, crops, proposal, matching_pixels, anchors):
+    obs = probe(**crops, proposal=proposal, anchors=anchors)
+    return dict(id=field_id, rank=rank, features=obs.features,
+                accept=int(matching_pixels >= 85))
+
+# calibration_rows contains trusted examples from other fields.
+score, cutoff, audit = fit(calibration_rows)
+case = patch_case(dict(id=key, proposal=proposal, tools={}), marked_png)
+result = review(case, LocalVision(), score, cutoff, anchors=anchors, **crops)
+# A separate deterministic control uses the same features and frozen cutoff.
+obs = probe(**crops, proposal=proposal, anchors=anchors)
+control = "ACCEPT" if not case.guard and score(obs.features) >= cutoff else "REVIEW"
+```
+
+Bind the PNG, class, full-resolution field and centre before calling the API. The caller must verify image identity and alignment. The centre 13 × 13 pixels must correspond to the marked patch in the PNG. The candidate must win at least 102 of those 169 predicted labels and have the largest mean posterior. Supply four distinct reference RGB triplets in checkpoint order (`BG, 2L, 1L, TL`), fitted on separate fields. Supply these three arrays in `crops`.
+
+| Key | Shape | Meaning |
+| --- | --- | --- |
+| `rgb` | 49 × 49 × 3 | Unsigned 8-bit RGB centred on the candidate |
+| `native` | 4 × 49 × 49 | Float probabilities from the full native field in checkpoint order |
+| `reflected` | 4 × 49 × 49 | Run the same predictor on the horizontally reflected full field, restore the original orientation and crop at the same coordinates |
+
+1. Keep the 13 × 13 target fixed. Consider successive rings to widths 17, 25, 33 and 49. Stop when median RGB shifts by more than 12 units, the proposal loses the lead in the ring, or its predicted share differs from the centre by over 0.25. Only admitted surroundings enter the ring summary. A width of 13 means the score has no ring data.
+2. Compute the diagnostic features for every patch. The first request retains the original patch menu for paired comparisons. Its choice is provisional. The revised controller checks the requested evidence before sending a single result to the second call. Colour needs a close anchor, separation from its rival and at least 65% pixel agreement with that anchor. Context needs an admitted ring and stable predictions. Stability requires at most 25% changed labels and mean total variation at most 0.15. If the requested check fails, try colour, then stability, then eligible context. If none pass, show the model the disagreement. Reflection measures sensitivity to orientation and gives no independent ground truth.
+3. Fit on separate fields with exactly one rank-zero target per field. Additional patches from that field stay in its fold. The fitted score combines an extremely randomized tree ensemble (75%) and regularized logistic regression (25%). On held-out rank-zero examples choose the threshold that minimizes the larger of the false referral rate divided by 0.30 and the miss rate divided by 0.45. Report this as development calibration. Validate separately by growth or specimen.
+4. The calibrated rule uses all probe features. A second visual judgement decides only within the open interval of ±0.035 around the cutoff. The deterministic control uses no visual judgement. Input failures, invalid answers and existing review guards trigger referral. Inspect the trace fields `windows`, `reason`, `tool`, `deterministic`, `used_second` and `action` to distinguish a changed check from a changed decision.
+
+Count the additional segmentation pass and feature extraction when comparing compute cost. Always report missed and unnecessary referrals separately and compare the model's changes against the same score without a model. Do not equate archive agreement with physical layer accuracy.
